@@ -31,12 +31,13 @@ IGNORE = {"index.html", "novita.html", "links.html", "sitemap.html", "contact.ht
 INCLUDE_UPDATES = False
 UPDATE_WORDS = ("migliorat", "anelli", "chiod", "vecchia via", "ripulit", "sistemat", "rinnovat")
 
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
-SMTP_USER = os.environ.get("SMTP_USER", "")
+# "or" (not a default argument) because GitHub passes unset secrets as empty strings
+SMTP_HOST = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+SMTP_PORT = int(os.environ.get("SMTP_PORT") or 465)   # 465 = SSL, anything else (587) = STARTTLS
+SMTP_USER = os.environ.get("SMTP_USER", "")           # login
 SMTP_PASS = os.environ.get("SMTP_PASS", "")
-MAIL_TO = os.environ.get("MAIL_TO", SMTP_USER)
-FORCE_SEND = os.environ.get("FORCE_SEND", "").lower() == "true"
+MAIL_FROM = os.environ.get("MAIL_FROM") or SMTP_USER  # must be a verified sender on most services
+MAIL_TO = os.environ.get("MAIL_TO") or MAIL_FROM
 
 HEADLINES = [
     "The Grill is on fire!",
@@ -141,10 +142,16 @@ def send_mail(new, dry_run=False):
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = SMTP_USER
+    msg["From"] = MAIL_FROM
     msg["To"] = MAIL_TO
     msg.set_content(body)
-    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context()) as s:
+
+    ctx = ssl.create_default_context()
+    use_ssl = SMTP_PORT == 465
+    with (smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30) if use_ssl
+          else smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30)) as s:
+        if not use_ssl:
+            s.starttls(context=ctx)
         s.login(SMTP_USER, SMTP_PASS)
         s.send_message(msg)
 
@@ -170,16 +177,7 @@ def main():
 
     if not STATE_FILE.exists():
         STATE_FILE.write_text(json.dumps(sorted(current), indent=2))
-        print(f"Baseline saved with {len(current)} links.")
-        if FORCE_SEND:
-            to_report = {u: i for u, i in current.items() if wanted(i)}
-            if to_report:
-                send_mail(to_report)
-                print(f"Forced email sent for {len(to_report)} route(s).")
-            else:
-                print("No reportable routes in forced-send mode.")
-        else:
-            print("No email sent on first run.")
+        print(f"Baseline saved with {len(current)} links. No email sent.")
         return
 
     seen = set(json.loads(STATE_FILE.read_text()))
